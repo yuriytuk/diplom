@@ -1,0 +1,32 @@
+.conf-step__configuration-section,
+.conf-step__seating-section {
+    margin: 20px 0;
+    padding: 15px;
+    border: 1px solid #e0e0e0;
+    border-radius: 5px;
+}
+
+.row-number {
+    display: inline-block;
+    width: 30px;
+    text-align: center;
+    font-weight: bold;
+    margin-right: 10px;
+    color: #666;
+}
+
+.seat.selected {
+    outline: 2px solid #007bff;
+    outline-offset: 2px;
+}
+
+.bulk-controls {
+    background: #f8f9fa;
+    padding: 15px;
+    border-radius: 5px;
+    margin: 15px 0;
+}
+
+.bulk-controls button {
+    margin: 0 5px;
+}
