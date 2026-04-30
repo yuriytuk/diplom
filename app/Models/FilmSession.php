@@ -64,19 +64,35 @@ class FilmSession extends Model
      */
     public function isFullyBooked()
     {
-        $totalBookableSeats = $this->hall->seats()
-            ->where('type', '!=', 'no_chair')
-            ->count();
-        
-        if ($totalBookableSeats === 0) {
-            return true;
-        }
-        
-        $bookedSeatsCount = $this->reserves()
-            ->whereIn('status', ['reserved', 'confirmed'])
-            ->count();
-        
-        return $bookedSeatsCount >= $totalBookableSeats;
+        return cache()->remember(
+            "session_{$this->id}_fully_booked",
+            now()->addMinutes(5),
+            function () {
+                $totalBookableSeats = $this->hall->seats()
+                    ->where('type', '!=', 'no_chair')
+                    ->count();
+
+                if ($totalBookableSeats === 0) {
+                    return true;
+                }
+
+                $bookedSeatsCount = $this->reserves()
+                    ->whereIn('status', ['reserved', 'confirmed'])
+                    ->where(function($q) {
+                        $q->whereNull('expires_at')
+                        ->orWhere('expires_at', '>', now());
+                    })
+                    ->count();
+
+                return $bookedSeatsCount >= $totalBookableSeats;
+            }
+        );
+    }
+
+    // Когда создается новая бронь, очищаем кэш
+    public function invalidateFullyBookedCache()
+    {
+        cache()->forget("session_{$this->id}_fully_booked");
     }
 
     /**

@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Livewire;
+use Illuminate\Support\Facades\DB;
 
 class ReserveController extends Controller
 {
@@ -27,46 +28,55 @@ class ReserveController extends Controller
     /**
      * Создать новое бронирование
      */
-   public function store(Request $request): JsonResponse
+    public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
             'film_session_id' => 'required|exists:film_sessions,id',
             'seat_id' => 'required|exists:seats,id',
         ]);
 
-        // Проверяем, не истекла ли бронь у других пользователей
-        Reserve::where('status', 'reserved')
-            ->where('expires_at', '<', now())
-            ->update(['status' => 'cancelled']);
+        try {
+            // ✅ Запираем доступ к месту, пока мы его бронируем
+            $reserve = DB::transaction(function () use ($validated) {
+                $seat = Seat::lockForUpdate()  // Важно! Блокирует строку в БД
+                    ->find($validated['seat_id']);
 
-        // Проверяем доступность места
-        $seat = Seat::find($validated['seat_id']);
-        if (!$seat->isAvailableForSession($validated['film_session_id'])) {
-            return response()->json(['error' => 'Место уже занято'], 422);
+                if (!$seat) {
+                    throw new \Exception('Место не найдено');
+                }
+
+                // Проверяем доступность места
+                if (!$seat->isAvailableForSession($validated['film_session_id'])) {
+                    throw new \Exception('Место уже занято');
+                }
+
+                // Проверяем, что сеанс еще не начался
+                $session = FilmSession::find($validated['film_session_id']);
+                if (!$session->isAvailable()) {
+                    throw new \Exception('Сеанс уже начался или завершился');
+                }
+
+                return Reserve::create([
+                    'user_id' => Auth::id(),
+                    'film_session_id' => $validated['film_session_id'],
+                    'seat_id' => $validated['seat_id'],
+                    'price' => $seat->getPrice(),
+                    'status' => 'reserved',
+                    'reserved_at' => now(),
+                    'expires_at' => now()->addMinutes(config('cinema.reserve_expiration_minutes'))
+                ]);
+            });
+
+            Livewire::dispatch('refreshSessions')->to('film-session-date');
+
+            // ✅ Очищаем кэш
+            $session = FilmSession::find($validated['film_session_id']);
+            $session->invalidateFullyBookedCache();
+
+            return response()->json($reserve->load(['session.film', 'seat.hall']), 201);
+        } catch (\Exception $e) {
+            return response()->json(['error' => $e->getMessage()], 422);
         }
-
-        // Проверяем, что сеанс еще не начался
-        $session = FilmSession::find($validated['film_session_id']);
-        if (!$session->isAvailable()) {
-            return response()->json(['error' => 'Сеанс уже начался или завершился'], 422);
-        }
-
-        // Получаем цену места
-        $price = $seat->getPrice();
-
-        $reserve = Reserve::create([
-            'user_id' => Auth::id(),
-            'film_session_id' => $validated['film_session_id'],
-            'seat_id' => $validated['seat_id'],
-            'price' => $price,
-            'status' => 'reserved',
-            'reserved_at' => now(),
-            'expires_at' => now()->addMinutes(Reserve::RESERVE_EXPIRATION_MINUTES)
-        ]);
-        
-        Livewire::dispatch('refreshSessions')->to('film-session-date');
-
-        return response()->json($reserve->load(['session.film', 'seat.hall']), 201);
     }
 
     /**

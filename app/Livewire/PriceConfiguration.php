@@ -56,8 +56,8 @@ class PriceConfiguration extends Component
         if ($this->selectedHallId) {
             $hall = Hall::find($this->selectedHallId);
             if ($hall) {
-                $this->primePrice = $hall->prime_price ?? 100;
-                $this->vipPrice = $hall->vip_price ?? 300;
+                $this->primePrice = $hall->prime_price ?? config('cinema.default_prime_price');
+                $this->vipPrice = $hall->vip_price ?? config('cinema.default_vip_price');
             }
         }
     }

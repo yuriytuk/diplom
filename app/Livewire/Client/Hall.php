@@ -33,8 +33,8 @@ class Hall extends Component
         $this->film = $this->session->film;
         $this->hall = $this->session->hall;
         
-        $this->primePrice = $this->hall->prime_price ?? 150;
-        $this->vipPrice = $this->hall->vip_price;
+        $this->primePrice = $this->hall->prime_price ?? config('cinema.default_prime_price');
+        $this->vipPrice = $this->hall->vip_price ?? config('cinema.default_vip_price');
     }
     
     public function loadSeats()
@@ -74,28 +74,38 @@ class Hall extends Component
     
     public function toggleSeat($seatId)
     {
-        $seat = Seat::find($seatId);
-        
-        if ($seat->type === 'no_chair') {
-            return;
+        try {
+            $seat = Seat::findOrFail($seatId);  // ✅ Вернет 404 если не найдено
+            
+            if ($seat->type === 'no_chair') {
+                session()->flash('error', 'Это место невозможно выбрать');
+                return;
+            }
+            
+            $isReserved = Reserve::where('film_session_id', $this->sessionId)
+                ->where('seat_id', $seatId)
+                ->whereIn('status', ['reserved', 'confirmed'])
+                ->exists();
+            
+            if ($isReserved) {
+                session()->flash('error', 'Место уже забронировано');
+                return;
+            }
+            
+            if (in_array($seatId, $this->selectedSeats)) {
+                $this->selectedSeats = array_diff($this->selectedSeats, [$seatId]);
+            } else {
+                if (count($this->selectedSeats) >= config('cinema.max_seats_per_booking')) {
+                    session()->flash('error', 'Максимум ' . config('cinema.max_seats_per_booking') . ' мест за раз');
+                    return;
+                }
+                $this->selectedSeats[] = $seatId;
+            }
+            
+            $this->loadSeats();
+            } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            session()->flash('error', 'Место не найдено');
         }
-        
-        $isReserved = Reserve::where('film_session_id', $this->sessionId)
-            ->where('seat_id', $seatId)
-            ->whereIn('status', ['reserved', 'confirmed'])
-            ->exists();
-        
-        if ($isReserved) {
-            return;
-        }
-        
-        if (in_array($seatId, $this->selectedSeats)) {
-            $this->selectedSeats = array_diff($this->selectedSeats, [$seatId]);
-        } else {
-            $this->selectedSeats[] = $seatId;
-        }
-        
-        $this->loadSeats();
     }
     
     public function goToPayment()
@@ -136,31 +146,35 @@ class Hall extends Component
     
     public function getTotalPrice()
     {
-        $total = 0;
-        foreach ($this->selectedSeats as $seatId) {
-            $seat = Seat::find($seatId);
-            if ($seat) {
-                $total += $seat->type === 'vip' ? $this->vipPrice : $this->primePrice;
-            }
+        if (empty($this->selectedSeats)) {
+        return 0;
         }
-        return $total;
+
+        // ✅ Один запрос вместо 10!
+        $seats = Seat::whereIn('id', $this->selectedSeats)->get();
+        
+        return $seats->sum(function ($seat) {
+            return $seat->getPrice();
+        });
     }
-    
+
     public function getSelectedSeatsList()
     {
-        $list = [];
-        foreach ($this->selectedSeats as $seatId) {
-            $seat = Seat::find($seatId);
-            if ($seat) {
-                $list[] = [
-                    'id' => $seat->id,
-                    'row' => $seat->row,
-                    'seat' => $seat->seat,
-                    'price' => $seat->type === 'vip' ? $this->vipPrice : $this->primePrice
-                ];
-            }
-        }
-        return $list;
+        // ✅ Один запрос вместо 10!
+        $seats = Seat::whereIn('id', $this->selectedSeats)
+            ->orderBy('row')
+            ->orderBy('seat')
+            ->get();
+        
+        return $seats->map(function ($seat) {
+            return [
+                'id' => $seat->id,
+                'row' => $seat->row,
+                'seat' => $seat->seat,
+                'price' => $seat->getPrice(), // используем метод модели
+                'identifier' => $seat->getSeatIdentifier() // строковое представление
+            ];
+        })->toArray();
     }
     
     public function render()

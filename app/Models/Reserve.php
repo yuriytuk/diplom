@@ -35,9 +35,6 @@ class Reserve extends Model
         'status' => 'reserved',
     ];
 
-    // Константы для времени бронирования (в минутах)
-    const RESERVE_EXPIRATION_MINUTES = 1; // Бронь истекает через 1 минуту если не подтверждена
-
     public function user()
     {
         return $this->belongsTo(User::class);
@@ -151,8 +148,8 @@ class Reserve extends Model
             }
             
             if (empty($reserve->expires_at) && $reserve->status === 'reserved') {
-                // Бронь истекает через RESERVE_EXPIRATION_MINUTES минут
-                $reserve->expires_at = now()->addMinutes(self::RESERVE_EXPIRATION_MINUTES);
+                // Бронь истекает через cinema.reserve_expiration_minutes минут
+                $reserve->expires_at = now()->addMinutes(config('cinema.reserve_expiration_minutes'));
             }
         });
     }
